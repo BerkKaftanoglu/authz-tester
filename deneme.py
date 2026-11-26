@@ -2,20 +2,10 @@ import sys
 
 import httpx
 
+from authz_tester.session import login
+
 BASE_URL = "http://localhost:5001"
 ALICE_SECRET = "Alice's secret"
-
-
-def login(client: httpx.Client, username: str, password: str) -> str:
-    """Giriş yapar ve token'ı döndürür. Giriş başarısızsa betiği durdurur."""
-    response = client.post("/users/v1/login", json={"username": username, "password": password})
-    # VAmPI başarısız girişte de 200 döndürür, hata sadece gövdede görünür.
-    # Bu yüzden başarıya durum koduna değil, token'ın gelip gelmediğine bakıyoruz.
-    token = response.json().get("auth_token")
-    if response.status_code != 200 or not token:
-        sys.exit(f"HATA: {username} giriş yapamadı ({response.status_code}): {response.text.strip()}")
-    print(f"{username} giriş yaptı ({response.status_code})")
-    return token
 
 
 client = httpx.Client(base_url=BASE_URL)
