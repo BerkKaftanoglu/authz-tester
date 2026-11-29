@@ -41,9 +41,9 @@ def login_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     calls: list[str] = []
     real_login = session.login
 
-    def counting_login(client: httpx.Client, username: str, password: str) -> str:
+    def counting_login(client: httpx.Client, username: str, password: str, **kwargs: str) -> str:
         calls.append(username)
-        return real_login(client, username, password)
+        return real_login(client, username, password, **kwargs)
 
     # UserSession, login'i session modülünden çağırır; bu yüzden orada değiştiriyoruz.
     monkeypatch.setattr(session, "login", counting_login)
