@@ -27,7 +27,8 @@ def test_collects_bola_evidence(client: httpx.Client) -> None:
     assert outcome.error is None
     assert outcome.status_code == 200
     # Bob'un yanıtında Alice'in kitabının sırrı var: BOLA'nın kanıtı.
-    assert "alice-gizli-sir" in outcome.body
+    assert outcome.sensitive == "alice-gizli-sir"
+    assert outcome.sensitive in outcome.body
 
 
 def test_verify_sees_that_bob_changed_alices_password(client: httpx.Client) -> None:

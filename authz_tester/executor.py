@@ -29,6 +29,7 @@ class Outcome:
     verify_changed: bool | None = None  # kuralda verify yoksa None
     error: str | None = None            # hazırlık ya da bağlantı hatası; o zaman test yapılamamıştır
     attempts: int = 1
+    sensitive: str | None = None        # kaynağın gizli değeri; yasak bir yanıtta görünürse sızıntı var
 
     @property
     def needs_retry(self) -> bool:
@@ -77,7 +78,20 @@ def _run_once(policy: Policy, scenario: Scenario, client: httpx.Client) -> Outco
         return Outcome(scenario, error=f"Hazırlık başarısız: {error}")
     except httpx.HTTPError as error:
         return Outcome(scenario, error=f"İstek başarısız: {type(error).__name__}: {error}")
-    return Outcome(scenario, response.status_code, response.text, verify_changed)
+    return Outcome(
+        scenario,
+        response.status_code,
+        response.text,
+        verify_changed,
+        sensitive=_sensitive_value(policy, rule),
+    )
+
+
+def _sensitive_value(policy: Policy, rule: Rule) -> str | None:
+    if rule.resource is None:
+        return None
+    sensitive = policy.resources[rule.resource].sensitive
+    return _render(sensitive, policy.actors.owner) if sensitive is not None else None
 
 
 def _reset(policy: Policy, client: httpx.Client) -> None:

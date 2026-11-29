@@ -18,7 +18,7 @@ from authz_tester.executor import run_scenarios
 from authz_tester.openapi import load_operations
 from authz_tester.policy import Policy, Target, check_coverage, load_policy
 from authz_tester.scenarios import generate_scenarios
-from authz_tester.validator import Judgement, Verdict, judge_by_status
+from authz_tester.validator import Judgement, Verdict, judge_by_status, judge_full
 
 
 def main(argv: list[str]) -> int:
@@ -50,9 +50,12 @@ def main(argv: list[str]) -> int:
             return 2
         print(f"Hedef: {policy.target.base_url}, {len(scenarios)} senaryo çalıştırılıyor...\n")
         outcomes = run_scenarios(policy, scenarios, client)
-    judgements = [judge_by_status(outcome, policy.denied_status) for outcome in outcomes]
+    judgements = judge_full(outcomes, policy.denied_status)
+    simple = [judge_by_status(outcome, policy.denied_status) for outcome in outcomes]
 
     _print_table(judgements)
+    print("\nÖzet (tam doğrulama): " + _summary(judgements))
+    print("Karşılaştırma için basit kontrol (sadece durum kodu): " + _summary(simple))
     return _exit_code(judgements)
 
 
@@ -80,8 +83,11 @@ def _print_table(judgements: list[Judgement]) -> None:
         status = j.outcome.status_code or "-"
         retried = f" [{j.outcome.attempts}. denemede]" if j.outcome.attempts > 1 and j.verdict is not Verdict.INCONCLUSIVE else ""
         print(f"{j.verdict.label:<9} {scenario.operation.key:36} {actor:<10} {status!s:>4}  {j.reason}{retried}")
+
+
+def _summary(judgements: list[Judgement]) -> str:
     counts = {verdict: sum(j.verdict is verdict for j in judgements) for verdict in Verdict}
-    print("\nÖzet: " + ", ".join(f"{verdict.label} {count}" for verdict, count in counts.items()))
+    return ", ".join(f"{verdict.label} {count}" for verdict, count in counts.items())
 
 
 if __name__ == "__main__":

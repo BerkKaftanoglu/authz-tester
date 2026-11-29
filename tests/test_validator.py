@@ -1,4 +1,4 @@
-"""validator.py testleri: basit kontrol sadece durum koduna bakar. VAmPI gerekmez."""
+"""validator.py testleri: basit kontrol ve tam doğrulama. VAmPI gerekmez."""
 
 import pytest
 
@@ -6,7 +6,7 @@ from authz_tester.executor import Outcome
 from authz_tester.openapi import Operation
 from authz_tester.policy import Access, Rule
 from authz_tester.scenarios import ActorRole, Scenario
-from authz_tester.validator import Verdict, judge_by_status
+from authz_tester.validator import Verdict, judge_by_status, judge_full
 
 DENIED = [401, 403, 404]
 OPERATION = Operation("GET", "/me", requires_auth=True)
@@ -48,3 +48,52 @@ def test_skip_rule_is_skipped() -> None:
     judgement = judge_by_status(outcome, DENIED)
     assert judgement.verdict is Verdict.SKIPPED
     assert judgement.reason == "test dışı"
+
+
+# --- Tam doğrulama ---
+
+OWNER_RULE = Rule(access=Access.OWNER, resource="user")
+PASSWORD = Operation("PUT", "/users/v1/{username}/password", requires_auth=True)
+
+
+def _owner_outcome(actor: ActorRole, status: int, **evidence: object) -> Outcome:
+    scenario = Scenario(PASSWORD, OWNER_RULE, actor, None, actor is ActorRole.OWNER)
+    return Outcome(scenario, status_code=status, **evidence)
+
+
+def _full(*outcomes: Outcome) -> list[Verdict]:
+    return [j.verdict for j in judge_full(list(outcomes), DENIED)]
+
+
+def test_full_trusts_side_effect_over_status_code() -> None:
+    # VAmPI'nin iki sürümü de 204 dönüyor; fark sadece sahibin kaydının değişip değişmediğinde.
+    owner = _owner_outcome(ActorRole.OWNER, 204, verify_changed=True)
+    changed = _owner_outcome(ActorRole.OTHER, 204, verify_changed=True)
+    unchanged = _owner_outcome(ActorRole.OTHER, 204, verify_changed=False)
+    assert _full(owner, changed) == [Verdict.PASS, Verdict.FAIL]
+    assert _full(owner, unchanged) == [Verdict.PASS, Verdict.PASS]
+    # Basit kontrol ise ikisine de aynı kararı verir.
+    assert judge_by_status(unchanged, DENIED).verdict is Verdict.FAIL
+
+
+def test_full_detects_leak_even_without_verify() -> None:
+    owner = _owner_outcome(ActorRole.OWNER, 200)
+    leaked = _owner_outcome(ActorRole.OTHER, 404, body='{"secret": "alice-gizli-sir"}', sensitive="alice-gizli-sir")
+    assert _full(owner, leaked) == [Verdict.PASS, Verdict.FAIL]
+
+
+def test_full_unexpected_status_is_inconclusive() -> None:
+    owner = _owner_outcome(ActorRole.OWNER, 200)
+    assert _full(owner, _owner_outcome(ActorRole.OTHER, 400)) == [Verdict.PASS, Verdict.INCONCLUSIVE]
+
+
+def test_full_allowed_request_whose_change_is_invisible_is_inconclusive() -> None:
+    # Sahip kendi parolasını değiştirdi ama doğrulama göremedi: doğrulama adımı çalışmıyor demektir.
+    assert _full(_owner_outcome(ActorRole.OWNER, 204, verify_changed=False)) == [Verdict.INCONCLUSIVE]
+
+
+def test_baseline_failure_makes_denials_inconclusive_but_keeps_failures() -> None:
+    owner = _owner_outcome(ActorRole.OWNER, 403)        # sahip bile erişemedi
+    denied = _owner_outcome(ActorRole.ANONYMOUS, 401)   # bu ret artık bir şey kanıtlamaz
+    granted = _owner_outcome(ActorRole.OTHER, 200)      # ama yanlış kişiye erişim verilmesi yine bulgudur
+    assert _full(owner, denied, granted) == [Verdict.FAIL, Verdict.INCONCLUSIVE, Verdict.FAIL]
