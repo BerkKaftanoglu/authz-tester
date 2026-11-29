@@ -1,0 +1,145 @@
+# VAmPI için yetkilendirme kuralları.
+#
+# Bu dosya API'nin OLMASI GEREKEN davranışını anlatır, şu anki davranışını değil.
+# Hangi işlemlerin var olduğu OpenAPI dosyasından gelir; burada sadece "kim neye erişebilir" yazar.
+#
+# Erişim seviyeleri:
+#   public         herkes, oturumsuz istek dahil
+#   authenticated  giriş yapmış herkes
+#   owner          sadece kaynağın sahibi (yönetici dahil başka hiç kimse)
+#   admin          sadece yönetici
+#   skip           test edilmez; gerekçesi "reason" alanında yazar
+#
+# Her kural için dört aktörle istek atılır: sahibi (owner), aynı roldeki başka kullanıcı (other),
+# yönetici (admin) ve oturumsuz istek. Her istekten önce veritabanı sıfırlanır (target.reset),
+# böylece bir istek (ör. kullanıcı silme) sonrakileri etkilemez.
+#
+# Metinlerdeki {owner}, sahibin kullanıcı adıyla değiştirilir.
+# Kullanıcılar ve parolalar sentetiktir; sadece yerel laboratuvar için.
+
+target:
+  base_url: http://localhost:5000
+  openapi: ../specs/vampi-openapi.yml
+  reset: GET /createdb
+
+auth:
+  register_operation: POST /users/v1/register
+  login_operation: POST /users/v1/login
+  token_field: auth_token
+  token_max_age: 50          # VAmPI token'ları 60 sn geçerli; 10 sn güvenlik payı
+
+# Yasak bir isteğe bu kodlardan biri dönerse "reddedildi" sayılır.
+denied_status: [401, 403, 404]
+
+users:
+  alice:
+    password: alice-parola-1
+    email: alice@example.com
+  bob:
+    password: bob-parola-1
+    email: bob@example.com
+  admin:
+    password: pass1
+    role: admin
+    needs_registration: false  # VAmPI'nin hazır yöneticisi; /createdb her seferinde oluşturur
+
+actors:
+  owner: alice
+  other: bob
+  admin: admin
+
+resources:
+  # Kullanıcı kaydının sahibi kullanıcının kendisidir; ayrıca oluşturulmaz.
+  user:
+    path_param: username
+    id: "{owner}"
+  # Kitap, sahibinin oturumuyla oluşturulur. "sensitive" metni yasak bir yanıtta görünürse sızıntı vardır.
+  book:
+    path_param: book_title
+    id: "{owner}-kitap"
+    create:
+      operation: POST /books/v1
+      body:
+        book_title: "{owner}-kitap"
+        secret: "{owner}-gizli-sir"
+    sensitive: "{owner}-gizli-sir"
+
+rules:
+  "GET /createdb":
+    access: skip
+    reason: >-
+      Veritabanını sıfırlayan laboratuvar yardımcısı; test sırasında çağrılırsa kurulan durumu siler.
+      Araç onu zaten her istekten önce sıfırlama için kullanıyor.
+
+  "GET /":
+    access: public           # Karşılama mesajı; gizli bilgi yok.
+
+  "GET /users/v1":
+    access: public           # Kullanıcı adı ve e-posta listesi. Bu listenin herkese açık olması
+                             # kullanıcı sayımına (user enumeration) imkân verir; bu konu kapsam dışı.
+
+  "GET /users/v1/_debug":
+    access: admin            # Bütün kullanıcıların parolalarını döndürüyor. Gerçek bir sistemde hiç
+                             # olmamalı; burada en fazla yöneticiye açık olabileceğini varsayıyoruz.
+
+  "POST /users/v1/register":
+    access: public           # Kayıt olmak için zaten oturum olamaz.
+    body:
+      username: yeni-kullanici
+      password: yeni-parola-1
+      email: yeni@example.com
+
+  "POST /users/v1/login":
+    access: public           # Giriş yapmak için zaten oturum olamaz.
+    body:
+      username: alice
+      password: alice-parola-1
+
+  "GET /me":
+    access: authenticated    # Herkes yalnızca kendi bilgisini görür; sunucu kimliği token'dan alır.
+
+  "GET /users/v1/{username}":
+    access: public           # Kullanıcı adı ve e-posta; aynı bilgi GET /users/v1 ile zaten herkese açık.
+    resource: user
+
+  "DELETE /users/v1/{username}":
+    access: admin            # Spec: "Only Admins". Kullanıcı kendini bile silemez.
+    resource: user
+
+  "PUT /users/v1/{username}/email":
+    access: owner            # Herkes yalnızca kendi e-postasını değiştirebilir.
+    resource: user
+    body:
+      email: degisti@example.com
+    # VAmPI, URL'deki kullanıcıyı yok sayıp token sahibinin e-postasını değiştiriyor ve 204 dönüyor.
+    # Durum kodu yanıltıcı; sahibin e-postası gerçekten değişti mi, ayrıca bakıyoruz.
+    verify:
+      operation: GET /users/v1/{username}
+      changed_if_contains: degisti@example.com
+
+  "PUT /users/v1/{username}/password":
+    access: owner            # Herkes yalnızca kendi parolasını değiştirebilir.
+    resource: user
+    body:
+      password: degisti-parola-1
+    # Zafiyetli ve güvenli sürüm ikisi de 204 dönüyor: biri URL'deki kullanıcının, diğeri token
+    # sahibinin parolasını değiştiriyor. Fark ancak sahibin yeni parolayla girip giremediğine bakınca görünür.
+    verify:
+      operation: POST /users/v1/login
+      body:
+        username: "{owner}"
+        password: degisti-parola-1
+      changed_if_contains: auth_token
+
+  "GET /books/v1":
+    access: public           # Kitap adları ve sahipleri; sırlar bu listede yok.
+
+  "POST /books/v1":
+    access: authenticated    # Giriş yapmış herkes kendi adına kitap ekleyebilir.
+    body:
+      book_title: yeni-kitap
+      secret: yeni-sir
+
+  "GET /books/v1/{book_title}":
+    access: owner            # Spec: "Only the owner may retrieve it". Yanıtta kitabın sırrı var.
+    resource: book
