@@ -2,6 +2,8 @@ import time
 
 import httpx
 
+REGISTER_ATTEMPTS = 3
+
 
 class RegistrationError(Exception):
     """Raised when a registration error occurs."""
@@ -25,7 +27,12 @@ def register(
 ) -> None:
     """Registers a new user. Raises RegistrationError on failure."""
     method, path = operation.split(" ", 1)
-    response = client.request(method, path, json={"username": username, "password": password, "email": email})
+    # VAmPI her yeni kullanıcıya rastgele adlı bir kitap veriyor; ad çakışınca 500 dönüyor ve kayıt geri alınıyor.
+    # Sunucu hatası bir karar değildir, birkaç kez denemek güvenli.
+    for _ in range(REGISTER_ATTEMPTS):
+        response = client.request(method, path, json={"username": username, "password": password, "email": email})
+        if response.status_code < 500:
+            break
     if _json_body(response).get("status") != "success":
         raise RegistrationError(f"Registration failed for {username} ({response.status_code}): {response.text.strip()}")
 

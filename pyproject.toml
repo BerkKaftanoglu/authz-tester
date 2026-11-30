@@ -18,6 +18,11 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 
+# Komut adı. Bu bilgisayarda Akıllı Uygulama Denetimi oluşan .exe'yi engellediği için
+# burada `python -m authz_tester` kullanılıyor; CI ve diğer bilgisayarlarda `authz-tester` da çalışır.
+[project.scripts]
+authz-tester = "authz_tester.cli:app"
+
 [tool.setuptools]
 packages = ["authz_tester"]
 
